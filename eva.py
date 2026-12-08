@@ -1,20 +1,29 @@
-VERSION = '0.260801'
+VERSION = '0.261208'
 
-SECOND = 1.0
-MINUTE = SECOND * 60
-HOUR   = MINUTE * 60
-DAY    = HOUR   * 24
-WEEK   = DAY    * 7
+SECOND      = 1.0
+MINUTE      = SECOND * 60
+HOUR        = MINUTE * 60
+DAY         = HOUR   * 24
+WEEK        = DAY    * 7
+MILLISECOND = SECOND / 1000
+
+BYTE = 1
+KIB  = BYTE * 1024
+MIB  = KIB  * 1024
+GIB  = MIB  * 1024
+TIB  = GIB  * 1024
+PIB  = TIB  * 1024
+EIB  = PIB  * 1024
 
 
 
 
-def _module_namespace_builder_closure():
+def _module_namespace_builder():
     import importlib
     import re
     import weakref
 
-    ban       = re.compile(r'^(.*\..*|__.+__)$')
+    ban       = re.compile(r'\A(.*\..*|__.+__)\Z', re.DOTALL)
     modules   = weakref.WeakKeyDictionary()
     separator = '.'
     whitelist = set()
@@ -65,18 +74,19 @@ def _module_namespace_builder_closure():
                 proxy     = type(label, bases, body)
                 ret       = proxy(*arguments)
 
-                setattr(self, name, ret)
-
-                return ret
+                return self.__dict__.setdefault(name, ret)
             else:
                 raise AttributeError
 
     return _module_namespace_builder_Class()
 
 
-
-
-M = _module_namespace_builder_closure()
+# "M" dynamically loads modules and exposes them through a hierarchical
+# namespace. Thus, the global namespace is not filled with names that may
+# collide with others, and modules are loaded only when they are needed.
+# "N" is a short alias for "M.types.SimpleNamespace".
+# Both are private, not part of the public API.
+M = _module_namespace_builder()
 N = M.types.SimpleNamespace
 
 
@@ -138,6 +148,7 @@ def _ping(address, family, /, *, retries=None, timeout=None):
 
 
 def _put_content_to_file(path, content, /, *, eol, exclusive, lock, overwrite):
+    content   = _to_bytes(content)
     eol       = bool(eol)
     exclusive = bool(exclusive)
     lock      = bool(lock)
@@ -145,13 +156,6 @@ def _put_content_to_file(path, content, /, *, eol, exclusive, lock, overwrite):
     overwrite = bool(overwrite)
     path      = normalize_path(path)
     ret       = False
-
-    try:
-        content = memoryview(content)
-    except TypeError:
-        content = str(content).encode()
-    else:
-        content = bytes(content)
 
     if eol:
         content += M.os.linesep.encode()
@@ -169,6 +173,21 @@ def _put_content_to_file(path, content, /, *, eol, exclusive, lock, overwrite):
             ret = True
 
     return ret
+
+
+
+
+def _to_bytes(value, /):
+    try:
+        value = memoryview(value)
+    except TypeError:
+        value = str(value)
+        value = M.re.sub(r'[\uD800-\uDFFF]', '\uFFFD', value)
+        value = value.encode()
+    else:
+        value = bytes(value)
+
+    return value
 
 
 
@@ -277,17 +296,16 @@ def dir_is_empty(path, /):
 
 
 def get_interfaces(*, down=True, loopback=True, up=True):
-    dots             = ('.', '..')
     down             = bool(down)
     fstr_pathf_flags = '/sys/class/net/{}/flags'
+    interfaces       = []
     loopback         = bool(loopback)
-    regex            = f'^0x[0-9A-Fa-f]+$'
+    regex            = r'\A0x[0-9A-Fa-f]+\Z'
     ret              = []
     up               = bool(up)
 
-    interfaces = [ i[1] for i in M.socket.if_nameindex() ]
-    interfaces = [ i for i in interfaces if i not in dots ]
-    interfaces = [ i for i in interfaces if M.os.path.sep not in i ]
+    with M.contextlib.suppress(OSError):
+        interfaces = [ i[1] for i in M.socket.if_nameindex() ]
 
     for interface in interfaces:
         path    = fstr_pathf_flags.format(interface)
@@ -309,7 +327,6 @@ def get_interfaces(*, down=True, loopback=True, up=True):
 
         ret.append(interface)
 
-    ret = set(ret)
     ret = sorted(ret)
     ret = tuple(ret)
 
@@ -691,12 +708,7 @@ def randomize_ip(address, /, *, network=False, seed=None):
             last = last - margin # broadcast
 
     if seed is not None:
-        try:
-            seed = memoryview(seed)
-        except TypeError:
-            seed = str(seed).encode()
-        else:
-            seed = bytes(seed)
+        seed = _to_bytes(seed)
 
     host = M.random.Random(seed).randint(first, last)
     ret  = M.ipaddress.ip_address(host)
@@ -789,21 +801,14 @@ def run(command, /, *, binary=False, cwd=None, stdin=None, timeout=None, zen=Tru
     stdout    = bytes()
     zen       = bool(zen)
 
-
     if cwd is not None:
         cwd = normalize_path(cwd, absolute=True)
 
     if stdin is not None:
-        try:
-            stdin = memoryview(stdin)
-        except TypeError:
-            stdin = str(stdin).encode()
-        else:
-            stdin = bytes(stdin)
+        stdin = _to_bytes(stdin)
 
     if timeout is not None:
         timeout = normalize_float(timeout, minimum=0.0)
-
 
     options['cwd']     = cwd
     options['input']   = stdin
@@ -823,7 +828,6 @@ def run(command, /, *, binary=False, cwd=None, stdin=None, timeout=None, zen=Tru
         if not zen:
             stderr = result.stderr
             stdout = result.stdout
-
 
     ret.code      = code
     ret.exception = exception
@@ -955,7 +959,7 @@ class _metaclass_CPU(type):
     _fingerprint         = tuple()
     _interval            = False
     _lock                = M.threading.RLock()
-    _minimum_interval    = SECOND / 10
+    _minimum_interval    = MILLISECOND * 100
     _chrono              = Chrono(expired=True, timeout=_minimum_interval)
     _monitors            = []
     _pathf_offline       = '/sys/devices/system/cpu/offline'
@@ -1011,9 +1015,8 @@ class _metaclass_CPU(type):
         minimum = 0.0
         ret     = minimum
 
-        if content is not False and content.isdigit():
+        if content is not False and cls._is_digit(content):
             ret = int(content) / divisor
-            ret = max(ret, minimum)
 
         return ret
 
@@ -1058,6 +1061,12 @@ class _metaclass_CPU(type):
                         except ZeroDivisionError:
                             curr.load = prev.load
 
+                        # In some circumstances the divisor can be negative. If
+                        # the numerator is also zero, the load calculation can
+                        # produce negative zero: "-0.0". It is then normalized
+                        # to "0.0".
+                        curr.load = curr.load + 0.0
+
                 with cls._lock:
                     cls._chrono.reset()
 
@@ -1085,9 +1094,8 @@ class _metaclass_CPU(type):
         for path in sensors:
             content = read_text_file(path, chomp=True)
 
-            if content is not False and content.isdigit():
+            if content is not False and cls._is_digit(content):
                 temperature = int(content) / divisor
-                temperature = max(temperature, minimum)
 
                 temperatures.append(temperature)
 
@@ -1102,7 +1110,6 @@ class _metaclass_CPU(type):
         fname_name       = 'name'
         fstr_label       = 'temp{}_label'
         glob_fname_input = 'temp*_input'
-        glob_fname_label = 'temp*_label'
         glob_pathd_hwmon = '/sys/class/hwmon/hwmon*/'
         natural_sort     = lambda p: int(cls._regex_fname_input.search(M.os.path.basename(p)).group(1))
         purge_and_sort   = lambda l: sorted([ p for p in l if path_is_file(p, follow=False) ], key=natural_sort)
@@ -1179,18 +1186,24 @@ class _metaclass_CPU(type):
             pathf_package = normalize_path(pathd_topology, fname_package)
 
             if (core := read_text_file(pathf_core, chomp=True)) is not False:
-                if core.isdigit():
+                if cls._is_digit(core):
                     ret.core = int(core)
 
             if (die := read_text_file(pathf_die, chomp=True)) is not False:
-                if die.isdigit():
+                if cls._is_digit(die):
                     ret.die = int(die)
 
             if (package := read_text_file(pathf_package, chomp=True)) is not False:
-                if package.isdigit():
+                if cls._is_digit(package):
                     ret.package = int(package)
 
         return ret
+
+
+    def _is_digit(cls, value, /):
+        value = str(value)
+
+        return value.isascii() and value.isdigit()
 
 
     def _normalize_if_thread(cls, thread, /):
@@ -1315,9 +1328,9 @@ class _metaclass_CPU(type):
                     if sep_range in field:
                         first, last = field.split(sep_range, maxsplit=1)
 
-                        if first.isdigit() and last.isdigit():
+                        if cls._is_digit(first) and cls._is_digit(last):
                             ret += range(int(first), int(last) + 1)
-                    elif field.isdigit():
+                    elif cls._is_digit(field):
                         ret.append(int(field))
 
         ret = set(ret)
@@ -1404,26 +1417,24 @@ class CPU(metaclass=_metaclass_CPU):
 
 
 class Latch:
-    def _fget_path(self, /):
+    @property
+    def path(self, /):
         return self._path
 
 
-    def _fget_pid(self, /):
+    @property
+    def pid(self, /):
         return self._pid
 
 
-    def _fget_socket(self, /):
+    @property
+    def socket(self, /):
         return self._socket
 
 
-    def _fget_status(self, /):
+    @property
+    def status(self, /):
         return bool(self._endpoint) if self.socket else bool(self._fd)
-
-
-    path   = property(fget=_fget_path)
-    pid    = property(fget=_fget_pid)
-    socket = property(fget=_fget_socket)
-    status = property(fget=_fget_status)
 
 
     def __enter__(self, /):
@@ -1485,15 +1496,15 @@ class Latch:
                 with M.contextlib.suppress(OSError):
                     fd = open(self.path, mode='at')
 
-                    previous = M.os.fstat(fd.fileno())
-                    previous = (previous.st_dev, previous.st_ino)
+                    before = M.os.fstat(fd.fileno())
+                    before = (before.st_dev, before.st_ino)
 
                     M.fcntl.flock(fd, M.fcntl.LOCK_EX | M.fcntl.LOCK_NB)
 
-                    current = M.os.lstat(self.path)
-                    current = (current.st_dev, current.st_ino)
+                    after = M.os.lstat(self.path)
+                    after = (after.st_dev, after.st_ino)
 
-                    if previous == current:
+                    if before == after:
                         fd.truncate(0)
                         fd.write(content)
                         fd.flush()
@@ -1509,14 +1520,14 @@ class Latch:
     def _enable_socket(self, /):
         with self._instance_lock:
             if self.socket and not self.status:
-                seed = self.path.encode()
+                seed = M.os.fsencode(self.path)
 
                 address_first = int(M.ipaddress.IPv4Address('127.0.0.2'))
                 address_last  = int(M.ipaddress.IPv4Address('127.255.255.254'))
-                address_seed  = M.hashlib.blake2s(seed).digest()
+                address_seed  = M.hashlib.blake2b(seed, person=b'address', usedforsecurity=False).digest()
                 port_first    = 1024
                 port_last     = 65535
-                port_seed     = M.hashlib.md5(seed).digest()
+                port_seed     = M.hashlib.blake2b(seed, person=b'port', usedforsecurity=False).digest()
 
                 address  = M.random.Random(address_seed).randint(address_first, address_last)
                 address  = M.ipaddress.IPv4Address(address).compressed
@@ -1527,6 +1538,10 @@ class Latch:
                 with M.contextlib.suppress(OSError):
                     endpoint.bind(where)
                     self._endpoint = endpoint
+
+                if not self._endpoint:
+                    with M.contextlib.suppress(OSError):
+                        endpoint.close()
 
 
     def off(self, /):
@@ -1750,20 +1765,21 @@ class _metaclass_Reader(type):
     _active_readers = M.weakref.WeakSet()
     _class_lock     = M.threading.RLock()
     _eof            = False
+    _interval       = MILLISECOND * 250
     _thread         = M.threading.Thread()
-    _wait           = SECOND / 4
 
 
-    def _fget_wait(cls, /):
-        return cls._wait
+    def _fget_interval(cls, /):
+        return cls._interval
 
 
-    def _fset_wait(cls, value, /):
+    def _fset_interval(cls, value, /):
         with cls._class_lock:
-            cls._wait = normalize_float(value, minimum=0.0)
+            cls._interval = normalize_float(value, minimum=0.0)
 
 
-    wait = property(fget=_fget_wait, fset=_fset_wait)
+    interval = property(fget=_fget_interval, fset=_fset_interval)
+    wait     = property(fget=_fget_interval, fset=_fset_interval) # DEPRECATED
 
 
     def _activate_reader(cls, reader, /):
@@ -1793,7 +1809,7 @@ class _metaclass_Reader(type):
 
     def _engine(cls, /):
         fd       = M.sys.__stdin__.fileno()
-        maximum  = 1024
+        maximum  = KIB
         settings = M.termios.tcgetattr(fd) if M.os.isatty(fd) else None
 
         try:
@@ -1802,7 +1818,7 @@ class _metaclass_Reader(type):
 
             while cls._active_readers:
                 if cls._eof:
-                    M.time.sleep(cls.wait)
+                    M.time.sleep(cls.interval)
                 elif cls._stdin_is_ready():
                     chunk = M.os.read(fd, maximum)
                     eof   = not len(chunk)
@@ -1829,7 +1845,7 @@ class _metaclass_Reader(type):
         stdin    = M.sys.__stdin__.fileno()
         rlist    = [stdin]
         empty    = []
-        readable = M.select.select(rlist, empty, empty, cls.wait)[0]
+        readable = M.select.select(rlist, empty, empty, cls.interval)[0]
 
         return bool(readable)
 
@@ -1879,7 +1895,7 @@ class Reader(metaclass=_metaclass_Reader):
         cls = self.__class__
         ret = None
 
-        self._sleeper.wait(cls.wait)
+        self._sleeper.wait(cls.interval)
 
         with self._instance_lock:
             if self._buffer:
@@ -2145,8 +2161,8 @@ class _metaclass_Spinner(type):
                            201, 165, 129,  93,  57,)
     _default_colors     = _default_colors + _default_colors[-2:0:-1]
     _default_glyphs     = ('|', '/', '—', '\\')
+    _default_interval   = MILLISECOND * 250
     _default_message    = ''
-    _default_tempo      = SECOND / 4
     _hide_depth         = 0
     _template_colorful  = '\x1B[2K' + '\r\x1B[38;5;{color}m{glyph}\x1B[39m{separator}{message}\r'
     _template_colorless = '\x1B[2K' + '\r{glyph}{separator}{message}\r'
@@ -2191,7 +2207,9 @@ class _metaclass_Spinner(type):
                 if spinner in cls._active_spinners:
                     cls._active_spinners.remove(spinner)
 
-                spinner._ticker.reset()
+                with spinner._instance_lock:
+                    spinner._ticker.reset()
+
                 cls._active_spinners.append(spinner)
                 cls._start_engine()
 
@@ -2227,7 +2245,7 @@ class _metaclass_Spinner(type):
                     if not cls._hide_depth:
                         spinner._print_frame()
 
-                cls._break_engine.wait(spinner.tempo)
+                cls._break_engine.wait(spinner.interval)
 
 
     def _enter_hide(cls, /, *, fake=False):
@@ -2302,16 +2320,16 @@ class Spinner(metaclass=_metaclass_Spinner):
         return self._glyphs
 
 
+    def _fget_interval(self, /):
+        return self._interval
+
+
     def _fget_message(self, /):
         return self._message
 
 
     def _fget_status(self, /):
         return self in self.__class__._active_spinners
-
-
-    def _fget_tempo(self, /):
-        return self._tempo
 
 
     def _fset_colors(self, value, /):
@@ -2329,6 +2347,13 @@ class Spinner(metaclass=_metaclass_Spinner):
         with self._instance_lock:
             self._animation.glyphs = M.collections.deque(value)
             self._glyphs           = tuple(value)
+
+
+    def _fset_interval(self, value, /):
+        with self._instance_lock:
+            self._interval = normalize_float(value, minimum=0.0)
+
+            self._ticker.reset(timeout=self.interval)
 
 
     def _fset_message(self, value, /):
@@ -2351,17 +2376,12 @@ class Spinner(metaclass=_metaclass_Spinner):
             self._message           = value
 
 
-    def _fset_tempo(self, value, /):
-        with self._instance_lock:
-            self._tempo  = normalize_float(value, minimum=0.0)
-            self._ticker = Chrono(timeout=self.tempo)
-
-
-    colors  = property(fget=_fget_colors,  fset=_fset_colors)
-    glyphs  = property(fget=_fget_glyphs,  fset=_fset_glyphs)
-    message = property(fget=_fget_message, fset=_fset_message)
-    status  = property(fget=_fget_status)
-    tempo   = property(fget=_fget_tempo,   fset=_fset_tempo)
+    colors   = property(fget=_fget_colors,   fset=_fset_colors)
+    glyphs   = property(fget=_fget_glyphs,   fset=_fset_glyphs)
+    interval = property(fget=_fget_interval, fset=_fset_interval)
+    message  = property(fget=_fget_message,  fset=_fset_message)
+    status   = property(fget=_fget_status)
+    tempo    = property(fget=_fget_interval, fset=_fset_interval) # DEPRECATED
 
 
     def __enter__(self, /):
@@ -2373,15 +2393,20 @@ class Spinner(metaclass=_metaclass_Spinner):
         self.off()
 
 
-    def __init__(self, /, *, auto=False, colors=None, glyphs=None, message=None, tempo=None):
+    def __init__(self, /, *, auto=False, colors=None, glyphs=None, interval=None, message=None, tempo=None): # tempo -> DEPRECATED
         auto                = bool(auto)
         cls                 = self.__class__
         self._animation     = N()
         self._instance_lock = M.threading.RLock()
+        self._ticker        = Chrono()
         self.colors         = cls._default_colors  if colors  is None else colors
         self.glyphs         = cls._default_glyphs  if glyphs  is None else glyphs
         self.message        = cls._default_message if message is None else message
-        self.tempo          = cls._default_tempo   if tempo   is None else tempo
+
+        if interval is None:
+            self.interval = cls._default_interval if tempo is None else tempo # DEPRECATED
+        else:
+            self.interval = interval
 
         if auto:
             self.on()

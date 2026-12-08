@@ -24,7 +24,7 @@ TEMPERATURE_MAXIMUM = 999.0
 TEMPERATURE_MINIMUM = 0.0
 TERMINAL            = eva.Terminal()
 TIMEOUT_SMOOTHED    = eva.SECOND * 10
-VERSION             = '1.261102'
+VERSION             = '1.261208'
 WINDOWS             = None
 ZONES               = None
 
@@ -266,12 +266,12 @@ def build_zones():
 
 def calc_guide_position(*, guides, index, length, margin):
     guides = eva.normalize_integer(guides, minimum=2)
+    index  = eva.normalize_float(index, maximum=guides, minimum=1.0)
     length = eva.normalize_integer(length, minimum=1)
     margin = eva.normalize_integer(margin, minimum=0)
-    index  = eva.normalize_float(index, maximum=guides, minimum=1.0)
 
-    windows  = guides - 1
     free     = length - (guides * margin)
+    windows  = guides - 1
     step     = margin + (free / windows)
     position = step * (index - 1)
 
@@ -523,7 +523,7 @@ def parse_arguments():
         ret            = eva.N()
         ret.fahrenheit = bool(arguments.fahrenheit)
         ret.help       = bool(arguments.help)
-        ret.interval   = eva.normalize_float(interval, maximum=60.0, minimum=0.0, precision=3)
+        ret.interval   = eva.normalize_float(interval, maximum=eva.MINUTE, minimum=0.0, precision=3)
         ret.stress     = bool(arguments.stress)
     except M.argparse.ArgumentError:
         ret = False
@@ -785,7 +785,7 @@ def target_mouse():
         ansi_mouse_on   = '\x1B[?1000h'
         code_wheel_down = b'\x1B\x5B\x4D\x61'
         code_wheel_up   = b'\x1B\x5B\x4D\x60'
-        debouncer       = eva.Chrono(timeout=eva.SECOND / 100)
+        debouncer       = eva.Chrono(timeout=eva.MILLISECOND * 10)
         previous        = None
 
         dispatcher = {
@@ -821,7 +821,7 @@ def target_mouse():
 def target_screen():
     try:
         bye      = EVENTS.bye
-        debounce = eva.SECOND / 10
+        debounce = eva.MILLISECOND * 100
         guides   = vars(GUIDES).values()
         previous = None
         screen   = EVENTS.screen
