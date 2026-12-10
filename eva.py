@@ -1,4 +1,4 @@
-VERSION = '0.261208'
+VERSION = '0.261210'
 
 SECOND      = 1.0
 MINUTE      = SECOND * 60
@@ -79,6 +79,8 @@ def _module_namespace_builder():
                 raise AttributeError
 
     return _module_namespace_builder_Class()
+
+
 
 
 # "M" dynamically loads modules and exposes them through a hierarchical
@@ -416,13 +418,13 @@ def is_ip(address, /, *, host=False, ipv4=True, ipv6=True, network=False):
 
 
 
-def is_ipv4(address, /, **kwargs):
+def is_ip_ipv4(address, /, **kwargs):
     return is_ip(address, ipv4=True, ipv6=False, **kwargs)
 
 
 
 
-def is_ipv6(address, /, **kwargs):
+def is_ip_ipv6(address, /, **kwargs):
     return is_ip(address, ipv4=False, ipv6=True, **kwargs)
 
 
@@ -853,11 +855,6 @@ def write_file(path, content, /, *, exclusive=False, lock=False):
 
 
 class Chrono:
-    @property
-    def delta(self, /): # DEPRECATED
-        return self.elapsed
-
-
     @property
     def elapsed(self, /):
         with self._lock:
@@ -1779,7 +1776,6 @@ class _metaclass_Reader(type):
 
 
     interval = property(fget=_fget_interval, fset=_fset_interval)
-    wait     = property(fget=_fget_interval, fset=_fset_interval) # DEPRECATED
 
 
     def _activate_reader(cls, reader, /):
@@ -2381,7 +2377,6 @@ class Spinner(metaclass=_metaclass_Spinner):
     interval = property(fget=_fget_interval, fset=_fset_interval)
     message  = property(fget=_fget_message,  fset=_fset_message)
     status   = property(fget=_fget_status)
-    tempo    = property(fget=_fget_interval, fset=_fset_interval) # DEPRECATED
 
 
     def __enter__(self, /):
@@ -2393,20 +2388,16 @@ class Spinner(metaclass=_metaclass_Spinner):
         self.off()
 
 
-    def __init__(self, /, *, auto=False, colors=None, glyphs=None, interval=None, message=None, tempo=None): # tempo -> DEPRECATED
+    def __init__(self, /, *, auto=False, colors=None, glyphs=None, interval=None, message=None):
         auto                = bool(auto)
         cls                 = self.__class__
         self._animation     = N()
         self._instance_lock = M.threading.RLock()
         self._ticker        = Chrono()
-        self.colors         = cls._default_colors  if colors  is None else colors
-        self.glyphs         = cls._default_glyphs  if glyphs  is None else glyphs
-        self.message        = cls._default_message if message is None else message
-
-        if interval is None:
-            self.interval = cls._default_interval if tempo is None else tempo # DEPRECATED
-        else:
-            self.interval = interval
+        self.colors         = cls._default_colors   if colors   is None else colors
+        self.glyphs         = cls._default_glyphs   if glyphs   is None else glyphs
+        self.interval       = cls._default_interval if interval is None else interval
+        self.message        = cls._default_message  if message  is None else message
 
         if auto:
             self.on()
