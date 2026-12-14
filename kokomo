@@ -24,7 +24,7 @@ TEMPERATURE_MAXIMUM = 999.0
 TEMPERATURE_MINIMUM = 0.0
 TERMINAL            = eva.Terminal()
 TIMEOUT_SMOOTHED    = eva.SECOND * 10
-VERSION             = '1.261210'
+VERSION             = '1.261214'
 WINDOWS             = None
 ZONES               = None
 
@@ -830,11 +830,10 @@ def target_screen():
 
         while True:
             screen.wait()
+            screen.clear()
 
             if bye.is_set():
                 break
-            else:
-                screen.clear()
 
             snapshot    = SNAPSHOT
             current     = len(snapshot.cpus)
